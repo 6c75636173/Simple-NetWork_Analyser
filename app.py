@@ -1,18 +1,30 @@
 from flask import Flask, render_template, jsonify, request
-import concurrent.futures, html, ipaddress, json, os, platform, re, socket, ssl, struct
-import subprocess, threading, time, urllib.error, urllib.parse, urllib.request, uuid
+import concurrent.futures, html, ipaddress, json, os, platform, re, shutil, socket, ssl, struct
+import subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request, uuid, webbrowser
 from datetime import datetime
 from pathlib import Path
 
-app = Flask(__name__)
+VERSION = "1.0.0"
+# Dépôt GitHub utilisé par « Rechercher une mise à jour » (format "pseudo/NetScope").
+# À remplacer par le tien avant de publier.
+GITHUB_REPO = "TON-PSEUDO/NetScope"
 
-BASE_DIR = Path(__file__).resolve().parent
-DATA_DIR = Path(os.environ.get("NETSCOPE_DATA", BASE_DIR / "data"))
+FROZEN = getattr(sys, "frozen", False)  # True dans l'exécutable PyInstaller
+# RESOURCE_DIR: modèles, fichiers statiques et table des fabricants (embarqués dans l'exe)
+# APP_DIR: dossier de l'exe ou du script; les données de l'utilisateur y sont écrites
+RESOURCE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+APP_DIR = Path(sys.executable).resolve().parent if FROZEN else Path(__file__).resolve().parent
+
+app = Flask(__name__, template_folder=str(RESOURCE_DIR / "templates"), static_folder=str(RESOURCE_DIR / "static"))
+
+DATA_DIR = Path(os.environ.get("NETSCOPE_DATA", APP_DIR / "data"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 CUSTOM_FILE = DATA_DIR / "custom.json"     # noms / types / rattachements choisis par l'utilisateur
 HISTORY_FILE = DATA_DIR / "history.json"   # historique des appareils vus
 CONFIG_FILE = DATA_DIR / "config.json"     # réglages (réseaux supplémentaires à scanner)
 OUI_FILE = DATA_DIR / "oui.json"           # table locale préfixe MAC -> fabricant
+IPMAP_FILE = DATA_DIR / "ipmap.json"       # dernière MAC vue pour chaque IP (détection d'anomalies)
+ALERTS_FILE = DATA_DIR / "alerts.json"     # alertes réseau
 
 SCAN_LOCK = threading.Lock()
 STORE_LOCK = threading.RLock()
@@ -50,8 +62,14 @@ def save_json(path, data):
     os.replace(tmp, path)
 
 
+_bundled_oui = RESOURCE_DIR / "data" / "oui.json"
+if not OUI_FILE.exists() and _bundled_oui.exists():
+    shutil.copyfile(_bundled_oui, OUI_FILE)
+
 CUSTOM = load_json(CUSTOM_FILE, {})
 HISTORY = load_json(HISTORY_FILE, {})
+IPMAP = load_json(IPMAP_FILE, {})
+ALERTS = load_json(ALERTS_FILE, [])
 CONFIG = load_json(CONFIG_FILE, None)
 if CONFIG is None:
     CONFIG = {"extra_networks": []}
@@ -62,6 +80,7 @@ def run_cmd(cmd, timeout):
     return subprocess.run(
         cmd, capture_output=True, text=True, timeout=timeout,
         encoding=ENC, errors="replace",
+        creationflags=0x08000000 if IS_WINDOWS else 0,  # CREATE_NO_WINDOW
     )
 
 
@@ -468,10 +487,10 @@ def resolve_name(ip, ssdp=None):
 # ---------------------------------------------------------------------------
 
 PORTS = {
-    22: "SSH", 80: "HTTP", 443: "HTTPS", 445: "SMB", 554: "RTSP", 631: "IPP",
+    21: "FTP", 22: "SSH", 23: "Telnet", 80: "HTTP", 443: "HTTPS", 445: "SMB", 554: "RTSP", 631: "IPP",
     2020: "ONVIF", 3389: "RDP", 5000: "HTTP 5000", 7000: "AirPlay", 8008: "Cast",
     8009: "Cast", 8080: "HTTP 8080", 8443: "HTTPS 8443", 8554: "RTSP",
-    9100: "Impression", 62078: "iPhone sync",
+    5900: "VNC", 9100: "Impression", 62078: "iPhone sync",
 }
 
 
@@ -631,6 +650,123 @@ def gather_info(ip, is_local, force):
 
 
 # ---------------------------------------------------------------------------
+# Ports à risque
+# ---------------------------------------------------------------------------
+
+RISKS = {
+    "telnet": ("high", "Telnet ouvert (port 23)",
+               "Telnet envoie tout en clair, mots de passe compris. Désactive-le dans les réglages de l'appareil et utilise SSH."),
+    "ftp": ("high", "FTP ouvert (port 21)",
+            "FTP n'est pas chiffré. Préfère SFTP, ou désactive le service s'il ne sert pas."),
+    "rdp": ("medium", "Bureau à distance ouvert (RDP, port 3389)",
+            "RDP est une cible fréquente d'attaques. Ne l'expose jamais sur Internet et vérifie qu'un mot de passe solide est défini, ou désactive-le."),
+    "vnc": ("medium", "VNC ouvert (port 5900)",
+            "VNC est peu sécurisé par défaut. Protège-le par un mot de passe fort, ou passe par SSH ou un VPN."),
+    "cam_http": ("medium", "Page web de la caméra non chiffrée (HTTP)",
+                 "L'identifiant et le mot de passe de la caméra circulent en clair sur ton réseau. Active HTTPS dans ses réglages si c'est possible."),
+}
+
+
+def compute_risks(kind, ports, ignored):
+    p = {x["port"] for x in ports}
+    found = []
+    if 23 in p:
+        found.append("telnet")
+    if 21 in p:
+        found.append("ftp")
+    if 3389 in p:
+        found.append("rdp")
+    if 5900 in p:
+        found.append("vnc")
+    if kind == "Caméra" and p & {80, 8080} and not p & {443, 8443}:
+        found.append("cam_http")
+    return [{"id": r, "level": RISKS[r][0], "text": RISKS[r][1], "advice": RISKS[r][2],
+             "ignored": r in ignored} for r in found]
+
+
+# ---------------------------------------------------------------------------
+# Anomalies IP / MAC
+# ---------------------------------------------------------------------------
+
+def _add_alert(type_, level, ip, title, text, now_iso, alert_id=None):
+    aid = alert_id or f"{type_}:{ip}:{now_iso}"
+    if any(a["id"] == aid for a in ALERTS):
+        return
+    ALERTS.append({"id": aid, "type": type_, "level": level, "ip": ip, "title": title,
+                   "text": text, "time": now_iso, "acked": False, "active": True})
+
+
+def detect_anomalies(base, mac_ips, gateway, now):
+    """Compare avec le scan précédent: MAC qui change pour une même IP, IP instable, même MAC sur plusieurs IP."""
+    now_iso = now.isoformat(timespec="seconds")
+    for d in base:
+        ip, mac = d["ip"], d["mac"]
+        if not mac or not d["in_primary"] or d["is_local"]:
+            continue
+        rec = IPMAP.get(ip)
+        if rec is None:
+            IPMAP[ip] = {"mac": mac, "since": now_iso, "changes": []}
+            continue
+        if rec["mac"] == mac:
+            continue
+        prev = rec["mac"]
+        changes = rec.setdefault("changes", [])
+        changes.append(now_iso)
+        del changes[:-6]
+        recent = [t for t in changes if (now - datetime.fromisoformat(t)).total_seconds() <= 1800]
+        prev_h = HISTORY.get(prev, {})
+        prev_name = CUSTOM.get(prev, {}).get("name") or (prev_h.get("last") or {}).get("auto_name") or prev
+        moved = prev in mac_ips and ip not in mac_ips[prev]  # l'ancien appareil est ailleurs: simple changement d'IP
+        vendor = d["vendor"] or "fabricant inconnu"
+        if ip == gateway:
+            _add_alert("mac_changed", "high", ip, "L'adresse MAC de la box a changé",
+                       f"La box ({ip}) répondait avec {prev} et répond maintenant avec {mac} ({vendor}). "
+                       "C'est normal si tu as changé de box ou de routeur. Sinon, un appareil peut se faire passer "
+                       "pour elle (usurpation ARP) : vérifie.", now_iso)
+        elif len(recent) >= 3:
+            _add_alert("ip_flapping", "high", ip, "Adresse IP instable",
+                       f"L'adresse {ip} a changé de propriétaire {len(recent)} fois en moins de 30 minutes "
+                       f"(dernier : {mac}, {vendor}). Deux appareils utilisent peut-être la même adresse.", now_iso)
+        elif not moved:
+            last = prev_h.get("last_seen")
+            try:
+                mins = (now - datetime.fromisoformat(last)).total_seconds() / 60 if last else None
+            except ValueError:
+                mins = None
+            if mins is not None and mins <= 15:
+                _add_alert("mac_changed", "medium", ip, "Adresse IP réattribuée rapidement",
+                           f"{ip} était utilisée par {prev_name} ({prev}), vu il y a {int(mins)} min. "
+                           f"Elle répond maintenant avec {mac} ({vendor}). Souvent normal (la box a réattribué "
+                           "l'adresse), mais à vérifier si tu ne reconnais pas l'appareil.", now_iso)
+        rec["mac"] = mac
+        rec["since"] = now_iso
+
+    # Même MAC sur plusieurs IP: condition réévaluée à chaque scan
+    for a in ALERTS:
+        if a["type"] == "mac_multi_ip":
+            a["active"] = False
+    for mac, ips in mac_ips.items():
+        if len(ips) < 2:
+            continue
+        level = "high" if gateway in ips else "medium"
+        text = (f"La même adresse MAC ({mac}) répond pour {', '.join(ips)}. C'est normal avec un répéteur Wi-Fi "
+                "ou un routeur qui relaie les adresses (proxy ARP), mais cela peut aussi signaler une usurpation ARP.")
+        aid = f"mac_multi_ip:{mac}"
+        existing = next((a for a in ALERTS if a["id"] == aid), None)
+        if existing:
+            existing.update(active=True, text=text, level=level, ip=", ".join(ips))
+        else:
+            ALERTS.append({"id": aid, "type": "mac_multi_ip", "level": level, "ip": ", ".join(ips),
+                           "title": "Même MAC sur plusieurs adresses IP", "text": text,
+                           "time": now_iso, "acked": False, "active": True})
+
+    # Nettoyage: alertes ignorées depuis plus de 7 jours, 100 alertes maximum
+    keep = [a for a in ALERTS
+            if not a["acked"] or (now - datetime.fromisoformat(a["time"])).days < 7]
+    ALERTS[:] = keep[-100:]
+
+
+# ---------------------------------------------------------------------------
 # Scan
 # ---------------------------------------------------------------------------
 
@@ -716,13 +852,17 @@ def scan_network(deep=True):
 
         with STORE_LOCK:
             first_run = not HISTORY
-            seen, base = set(), []
+            seen, base, mac_ips = set(), [], {}
             for d in enriched:
+                if d["mac"] and d["in_primary"]:
+                    mac_ips.setdefault(d["mac"], []).append(d["ip"])
                 if d["key"] in seen:
                     d["key"] = "ip:" + d["ip"]
                 seen.add(d["key"])
                 base.append(d)
-            now = datetime.now().isoformat(timespec="seconds")
+            now_dt = datetime.now()
+            now = now_dt.isoformat(timespec="seconds")
+            detect_anomalies(base, mac_ips, gateway, now_dt)  # avant la mise à jour de l'historique
             for d in base:
                 h = HISTORY.setdefault(d["key"], {"first_seen": now, "known": first_run, "latencies": []})
                 h["last_seen"] = now
@@ -731,6 +871,8 @@ def scan_network(deep=True):
                 del lat[:-40]
                 h["last"] = {k: d.get(k) for k in SNAPSHOT_KEYS}
             save_json(HISTORY_FILE, HISTORY)
+            save_json(IPMAP_FILE, IPMAP)
+            save_json(ALERTS_FILE, ALERTS)
             CACHE["base"] = base
             CACHE["gateway"] = gateway
             CACHE["scanned_at"] = datetime.now().strftime("%d/%m/%Y %H:%M:%S")
@@ -745,15 +887,18 @@ def _compose(b, online):
     h = HISTORY.get(key, {})
     c = CUSTOM.get(key, {})
     custom_kind = c.get("kind") in KINDS
+    kind = c["kind"] if custom_kind else b.get("kind_auto", "Inconnu")
+    risks = compute_risks(kind, b.get("ports", []), set(c.get("ignored_risks", []))) if online else []
     return {
         "key": key, "ip": b.get("ip"), "mac": b.get("mac"), "vendor": b.get("vendor"),
         "name": c.get("name") or b.get("auto_name") or "Appareil inconnu",
         "auto_name": b.get("auto_name"), "custom_name": bool(c.get("name")),
         "name_source": b.get("name_source"),
-        "kind": c["kind"] if custom_kind else b.get("kind_auto", "Inconnu"),
+        "kind": kind,
         "kind_auto": b.get("kind_auto", "Inconnu"), "kind_custom": custom_kind,
         "kind_reason": "choisi manuellement" if custom_kind else b.get("kind_reason"),
         "model": b.get("model"), "web_title": b.get("web_title"),
+        "risks": risks, "risk_count": sum(1 for r in risks if not r["ignored"]),
         "latency_ms": b.get("latency_ms") if online else None,
         "latencies": h.get("latencies", []),
         "ports": b.get("ports", []), "services": b.get("services", []),
@@ -811,6 +956,8 @@ def build_view():
             "scanned_at": CACHE["scanned_at"],
             "gateway": CACHE["gateway"],
             "kinds": KINDS,
+            "alerts": sorted([a for a in ALERTS if not a["acked"] and a.get("active", True)],
+                             key=lambda a: a["time"], reverse=True),
         }
 
 
@@ -818,9 +965,37 @@ def build_view():
 # Routes
 # ---------------------------------------------------------------------------
 
+ALLOWED_HOSTS = {"127.0.0.1", "localhost"}
+
+
+@app.before_request
+def _guard():
+    """Protège l'API locale: une page web quelconque ne peut ni la lire (DNS rebinding) ni l'appeler (CSRF)."""
+    host = (request.host or "").split(":")[0].lower()
+    if host not in ALLOWED_HOSTS:
+        return jsonify({"error": "Hôte refusé"}), 403
+    if request.method == "POST":
+        origin = request.headers.get("Origin")
+        if origin and (urllib.parse.urlparse(origin).hostname or "") not in ALLOWED_HOSTS:
+            return jsonify({"error": "Origine refusée"}), 403
+        if request.mimetype != "application/json":
+            return jsonify({"error": "JSON attendu"}), 415
+
+
+@app.after_request
+def _headers(resp):
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("X-Frame-Options", "DENY")
+    resp.headers.setdefault("Referrer-Policy", "no-referrer")
+    resp.headers.setdefault("Content-Security-Policy",
+                            "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; "
+                            "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+    return resp
+
+
 @app.route("/")
 def index():
-    return render_template("index.html", hostname=socket.gethostname())
+    return render_template("index.html", hostname=socket.gethostname(), version=VERSION)
 
 
 @app.route("/api/devices")
@@ -835,6 +1010,39 @@ def api_scan():
     payload = request.get_json(silent=True) or {}
     scan_network(deep=bool(payload.get("deep", True)))
     return jsonify(build_view())
+
+
+def _version_tuple(v):
+    nums = [int(x) for x in re.findall(r"\d+", str(v))[:3]]
+    return tuple(nums + [0] * (3 - len(nums)))
+
+
+@app.route("/api/update")
+def api_update():
+    """Compare la version installée à la dernière release GitHub. Appelée uniquement sur clic de l'utilisateur."""
+    out = {"current": VERSION, "status": "ok", "newer": False}
+    if not re.fullmatch(r"[\w.-]+/[\w.-]+", GITHUB_REPO) or GITHUB_REPO.startswith("TON-PSEUDO/"):
+        out["status"] = "not_configured"
+        return jsonify(out)
+    req = urllib.request.Request(
+        f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest",
+        headers={"Accept": "application/vnd.github+json", "User-Agent": f"NetScope/{VERSION}"})
+    try:
+        with urllib.request.urlopen(req, timeout=6) as r:
+            rel = json.loads(r.read(300000).decode("utf-8", "replace"))
+    except urllib.error.HTTPError as e:
+        out["status"] = "no_release" if e.code == 404 else "error"
+        return jsonify(out)
+    except Exception:
+        out["status"] = "error"
+        return jsonify(out)
+    tag = str(rel.get("tag_name") or "")
+    url = str(rel.get("html_url") or "")
+    if not url.startswith(f"https://github.com/{GITHUB_REPO}/"):
+        url = f"https://github.com/{GITHUB_REPO}/releases"
+    out.update(latest=tag.lstrip("vV"), url=url, notes=str(rel.get("body") or "")[:600],
+               newer=_version_tuple(tag) > _version_tuple(VERSION))
+    return jsonify(out)
 
 
 @app.route("/api/device/update", methods=["POST"])
@@ -863,6 +1071,12 @@ def api_device_update():
                 c["parent"] = par
             else:
                 c.pop("parent", None)
+        if "ignored_risks" in p:
+            ids = [i for i in (p["ignored_risks"] or []) if i in RISKS]
+            if ids:
+                c["ignored_risks"] = ids
+            else:
+                c.pop("ignored_risks", None)
         if not c:
             CUSTOM.pop(key, None)
         save_json(CUSTOM_FILE, CUSTOM)
@@ -877,6 +1091,17 @@ def api_device_known():
             if p.get("key") == "all" or p.get("key") == key:
                 h["known"] = True
         save_json(HISTORY_FILE, HISTORY)
+    return jsonify(build_view())
+
+
+@app.route("/api/alert/ack", methods=["POST"])
+def api_alert_ack():
+    p = request.get_json(silent=True) or {}
+    with STORE_LOCK:
+        for a in ALERTS:
+            if p.get("id") == "all" or p.get("id") == a["id"]:
+                a["acked"] = True
+        save_json(ALERTS_FILE, ALERTS)
     return jsonify(build_view())
 
 
@@ -898,5 +1123,15 @@ def api_device_forget():
 
 
 if __name__ == "__main__":
-    # Accessible uniquement depuis cet ordinateur.
-    app.run(host="127.0.0.1", port=5050, debug=False)
+    port = int(os.environ.get("NETSCOPE_PORT", "5050"))
+    url = f"http://127.0.0.1:{port}"
+    print(f"NetScope {VERSION} : {url}   (ferme cette fenêtre ou Ctrl+C pour quitter)")
+    if not os.environ.get("NETSCOPE_NO_BROWSER"):
+        threading.Timer(1.5, lambda: webbrowser.open(url)).start()
+    try:
+        # Accessible uniquement depuis cet ordinateur.
+        app.run(host="127.0.0.1", port=port, debug=False)
+    except OSError as e:
+        print(f"Impossible de démarrer : {e}\nLe port {port} est peut-être déjà utilisé (NetScope est déjà lancé ?).")
+        if FROZEN:
+            input("Appuie sur Entrée pour fermer.")

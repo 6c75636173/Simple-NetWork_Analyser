@@ -4,6 +4,9 @@ venv/
 env/
 
 # Python
+.venv-build/
+dist/
+build/
 __pycache__/
 *.py[cod]
 *.egg-info/
@@ -12,6 +15,8 @@ __pycache__/
 # Données personnelles de NetScope (noms, adresses MAC, historique de ton réseau)
 data/custom.json
 data/history.json
+data/ipmap.json
+data/alerts.json
 data/config.json
 data/*.tmp
 # data/oui.json est volontairement versionné (table des fabricants)

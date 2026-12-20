@@ -39,6 +39,11 @@
     <p id="empty" class="empty">Lance un scan pour afficher les appareils du réseau.</p>
   </section>
 
+  <section id="netAlerts" class="panel netalerts" hidden aria-label="Alertes réseau">
+    <div class="panelhead"><h2>Alertes réseau</h2><button id="ackAlerts" class="linkbtn" type="button">Tout ignorer</button></div>
+    <div id="netAlertList"></div>
+  </section>
+
   <section class="panels">
     <div class="panel">
       <div class="panelhead"><h2>Appareils</h2><span id="count" class="muted">0</span></div>
@@ -52,7 +57,11 @@
     </div>
   </section>
 
-  <footer class="muted">Analyse locale · aucune donnée envoyée sur Internet</footer>
+  <footer class="muted">
+    <span>NetScope v{{ version }} · projet entièrement généré par IA · analyse locale : rien n'est envoyé sur Internet, sauf si tu cliques sur</span>
+    <button id="checkUpdate" class="linkbtn" type="button">Rechercher une mise à jour</button>
+    <span id="updateMsg" role="status"></span>
+  </footer>
 </main>
 <script src="/static/app.js"></script>
 </body>

@@ -21,7 +21,7 @@ const NAME_SOURCES = {dns: 'DNS (ta box)', mdns: 'mDNS', netbios: 'NetBIOS', ssd
 
 let data = {devices: [], kinds: [], gateway: null};
 let selected = null, scanning = false, autoTimer = null;
-const filter = {q: '', kind: ''};
+const filter = {q: '', kind: '', risk: false};
 const view = {s: 1, tx: 0, ty: 0};
 
 function esc(s) {
@@ -48,8 +48,9 @@ function ago(iso) {
 }
 
 /* ---------- Recherche et filtres ---------- */
-const filtering = () => !!(filter.kind || filter.q.trim());
+const filtering = () => !!(filter.kind || filter.q.trim() || filter.risk);
 function matches(d) {
+  if (filter.risk && !(d.risk_count > 0)) return false;
   if (filter.kind && d.kind !== filter.kind) return false;
   const q = filter.q.trim().toLowerCase();
   if (!q) return true;
@@ -59,6 +60,15 @@ function renderFilters() {
   const counts = new Map();
   data.devices.forEach(d => counts.set(d.kind, (counts.get(d.kind) || 0) + 1));
   $('filters').innerHTML = '';
+  const atRisk = data.devices.filter(d => d.online && d.risk_count > 0).length;
+  if (atRisk) {
+    const rb = document.createElement('button');
+    rb.type = 'button';
+    rb.className = 'chip fchip risk' + (filter.risk ? ' on' : '');
+    rb.textContent = `À vérifier ${atRisk}`;
+    rb.onclick = () => { filter.risk = !filter.risk; draw(false); };
+    $('filters').appendChild(rb);
+  }
   data.kinds.filter(k => counts.has(k)).forEach(k => {
     const b = document.createElement('button');
     b.type = 'button';
@@ -153,6 +163,7 @@ function draw(forceDetails = false) {
   $('empty').style.display = online.length ? 'none' : 'block';
   mapEl.classList.toggle('dense', online.length > 12);
   renderFilters();
+  renderAlerts();
 
   const rootBtn = document.createElement(root ? 'button' : 'div');
   rootBtn.className = 'node root' + (root && root.key === selected ? ' selected' : '') + (root && fl && !matches(root) ? ' dim' : '');
@@ -174,7 +185,7 @@ function draw(forceDetails = false) {
 
     const node = document.createElement('button');
     node.type = 'button';
-    node.className = 'node' + (d.key === selected ? ' selected' : '') + (d.is_local ? ' local' : '') + (d.new ? ' new' : '') + (dim ? ' dim' : '');
+    node.className = 'node' + (d.key === selected ? ' selected' : '') + (d.is_local ? ' local' : '') + (d.new ? ' new' : '') + (d.online && d.risk_count > 0 ? ' risk' : '') + (dim ? ' dim' : '');
     node.style.left = p.x + '%'; node.style.top = p.y + '%';
     node.title = `${d.name} · ${d.ip}`;
     node.innerHTML = icon(d.kind) + `<span class="label">${esc(d.name)}</span>`;
@@ -188,7 +199,7 @@ function draw(forceDetails = false) {
     row.type = 'button';
     row.className = 'row' + (d.key === selected ? ' active' : '') + (d.online ? '' : ' off');
     const label = d.is_local ? d.name + ' (cet ordinateur)' : d.name;
-    row.innerHTML = `<span class="name"><span class="dot"></span>${icon(d.kind, 'ico')}<span class="t">${esc(label)}</span>${d.new ? '<span class="badge">Nouveau</span>' : ''}</span>` +
+    row.innerHTML = `<span class="name"><span class="dot"></span>${icon(d.kind, 'ico')}<span class="t">${esc(label)}</span>${d.new ? '<span class="badge">Nouveau</span>' : ''}${d.online && d.risk_count > 0 ? '<span class="badge risk">À vérifier</span>' : ''}</span>` +
                     `<span class="meta">${d.online ? esc(d.ip) : esc(ago(d.last_seen))}</span>`;
     row.onclick = () => select(d.key);
     listEl.appendChild(row);
@@ -232,7 +243,12 @@ function renderDetails() {
   const kindNote = d.kind_reason ? `<span class="note">Type : ${esc(d.kind_reason)}</span>` : '';
   const viaNote = d.online && d.seen_via === 'arp' ? '<span class="note">Détecté via ARP : ne répond pas au ping</span>' : '';
 
+  const riskHtml = d.risks && d.risks.length ? `<div class="risks"><h3>À vérifier</h3>${d.risks.map(r =>
+    `<div class="risk${r.ignored ? ' ign' : ''}"><div><b>${esc(r.text)}</b><span class="lvl ${esc(r.level)}">${r.level === 'high' ? 'Élevé' : 'Moyen'}</span><p>${esc(r.advice)}</p></div>` +
+    `<button type="button" class="linkbtn" data-risk="${esc(r.id)}">${r.ignored ? 'Réactiver' : 'Ignorer'}</button></div>`).join('')}</div>` : '';
+
   detailsEl.innerHTML = `
+    ${riskHtml}
     <div class="field"><label for="f-name">Nom</label>
       <div class="inline"><input type="text" id="f-name" maxlength="60" value="${esc(d.custom_name ? d.name : '')}" placeholder="${esc(d.auto_name || 'Appareil inconnu')}">
       <button class="btn small" id="f-save" type="button">Enregistrer</button></div>${d.custom_name ? '' : nameNote}</div>
@@ -262,9 +278,30 @@ function renderDetails() {
   $('f-name').onkeydown = e => { if (e.key === 'Enter') save({name: $('f-name').value}); };
   $('f-kind').onchange = e => save({kind: e.target.value});
   if ($('f-parent')) $('f-parent').onchange = e => save({parent: e.target.value});
+  detailsEl.querySelectorAll('[data-risk]').forEach(b => b.onclick = () => {
+    const ign = new Set(d.risks.filter(r => r.ignored).map(r => r.id));
+    ign.has(b.dataset.risk) ? ign.delete(b.dataset.risk) : ign.add(b.dataset.risk);
+    update(key, {ignored_risks: [...ign]});
+  });
   if ($('f-known')) $('f-known').onclick = () => act('/api/device/known', {key});
   if ($('f-forget')) $('f-forget').onclick = () => { selected = null; act('/api/device/forget', {key}); };
 }
+
+function renderAlerts() {
+  const list = data.alerts || [];
+  $('netAlerts').hidden = !list.length;
+  const el = $('netAlertList');
+  el.innerHTML = '';
+  list.forEach(a => {
+    const row = document.createElement('div');
+    row.className = 'alertrow ' + esc(a.level);
+    row.innerHTML = `<div><b>${esc(a.title)}</b><span class="muted"> · ${esc(a.ip)} · ${esc(fmtDate(a.time))}</span><p>${esc(a.text)}</p></div>` +
+                    '<button type="button" class="btn small ghost">Ignorer</button>';
+    row.querySelector('button').onclick = () => act('/api/alert/ack', {id: a.id});
+    el.appendChild(row);
+  });
+}
+$('ackAlerts').onclick = () => act('/api/alert/ack', {id: 'all'});
 
 function select(key) { selected = key; draw(true); }
 
@@ -276,6 +313,7 @@ function applyData(d, forceDetails = false) {
     forceDetails = true;
   }
   if (filter.kind && !data.devices.some(x => x.kind === filter.kind)) filter.kind = '';
+  if (filter.risk && !data.devices.some(x => x.online && x.risk_count > 0)) filter.risk = false;
   $('lastscan').textContent = d.scanned_at ? 'Dernier scan : ' + d.scanned_at : 'Aucun scan pour le moment';
   draw(forceDetails);
 }
@@ -337,4 +375,27 @@ async function load() {
   try { autoEl.checked = localStorage.getItem('netscope-auto') === '1'; } catch (e) {}
   scheduleAuto();
 }
+/* ---------- Mise à jour (uniquement sur clic) ---------- */
+$('checkUpdate').onclick = async () => {
+  const msg = $('updateMsg');
+  msg.textContent = ' Recherche…';
+  try {
+    const r = await fetch('/api/update');
+    const u = await r.json();
+    if (u.status === 'not_configured') msg.textContent = ' Dépôt GitHub non configuré dans app.py.';
+    else if (u.status === 'no_release') msg.textContent = ' Aucune release publiée pour le moment.';
+    else if (u.status !== 'ok') msg.textContent = ' Impossible de contacter GitHub.';
+    else if (!u.newer) msg.textContent = ` Tu as la dernière version (${u.current}).`;
+    else {
+      msg.textContent = ` Version ${u.latest} disponible : `;
+      if (/^https:\/\/github\.com\//.test(u.url)) {
+        const a = document.createElement('a');
+        a.href = u.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = 'télécharger';
+        a.className = 'linkbtn';
+        msg.appendChild(a);
+      }
+    }
+  } catch (e) { msg.textContent = ' Recherche impossible.'; }
+};
+
 load();
