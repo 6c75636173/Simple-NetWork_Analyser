@@ -1,0 +1,26 @@
+# Environnement virtuel
+.venv/
+venv/
+env/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Données personnelles de NetScope (noms, adresses MAC, historique de ton réseau)
+data/custom.json
+data/history.json
+data/config.json
+data/*.tmp
+# data/oui.json est volontairement versionné (table des fabricants)
+
+# Éditeurs / système
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log

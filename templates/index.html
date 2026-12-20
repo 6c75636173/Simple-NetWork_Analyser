@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NetScope</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<main class="page">
+  <header class="top">
+    <div>
+      <h1>NetScope</h1>
+      <p id="lastscan" class="muted">Aucun scan pour le moment</p>
+    </div>
+    <div class="actions">
+      <span id="status" class="muted" role="status"></span>
+      <label class="switch"><input type="checkbox" id="auto"><span>Actualisation auto</span></label>
+      <button id="scan" class="btn" type="button">Scanner le réseau</button>
+    </div>
+  </header>
+
+  <div id="alert" class="alert" hidden>
+    <span id="alertText"></span>
+    <button id="ackAll" class="linkbtn" type="button">Tout marquer comme connu</button>
+  </div>
+
+  <section class="map" id="map" aria-label="Carte du réseau">
+    <div id="stage" class="stage">
+      <svg id="edges" class="edges" aria-hidden="true"></svg>
+      <div id="nodes"></div>
+    </div>
+    <div class="zoomctl">
+      <button id="zin" type="button" aria-label="Zoom avant">+</button>
+      <button id="zout" type="button" aria-label="Zoom arrière">−</button>
+      <button id="zreset" type="button" aria-label="Recentrer">⤢</button>
+    </div>
+    <p class="hint">Molette pour zoomer · glisser pour déplacer</p>
+    <p id="empty" class="empty">Lance un scan pour afficher les appareils du réseau.</p>
+  </section>
+
+  <section class="panels">
+    <div class="panel">
+      <div class="panelhead"><h2>Appareils</h2><span id="count" class="muted">0</span></div>
+      <input type="text" id="q" class="search" placeholder="Rechercher (nom, IP, MAC, fabricant…)" autocomplete="off">
+      <div id="filters" class="chips filters"></div>
+      <div id="deviceList" class="list"></div>
+    </div>
+    <div class="panel">
+      <div class="panelhead"><h2>Détails</h2></div>
+      <div id="details"><p class="muted">Choisis un appareil pour voir ses détails.</p></div>
+    </div>
+  </section>
+
+  <footer class="muted">Analyse locale · aucune donnée envoyée sur Internet</footer>
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>
