@@ -8,4 +8,3 @@ python -m pytest -q || exit /b 1
 pyinstaller --clean --noconfirm NetScope.spec || exit /b 1
 echo.
 echo Termine : dist\NetScope.exe
-echo Teste-le avant de publier une release.
