@@ -25,6 +25,7 @@ CONFIG_FILE = DATA_DIR / "config.json"     # réglages (réseaux supplémentaire
 OUI_FILE = DATA_DIR / "oui.json"           # table locale préfixe MAC -> fabricant
 IPMAP_FILE = DATA_DIR / "ipmap.json"       # dernière MAC vue pour chaque IP (détection d'anomalies)
 ALERTS_FILE = DATA_DIR / "alerts.json"     # alertes réseau
+LAYOUT_FILE = DATA_DIR / "layout.json"     # plan 3D : positions et câbles
 
 SCAN_LOCK = threading.Lock()
 STORE_LOCK = threading.RLock()
@@ -1092,6 +1093,31 @@ def api_device_known():
                 h["known"] = True
         save_json(HISTORY_FILE, HISTORY)
     return jsonify(build_view())
+
+
+def clean_layout(p):
+    """Ne garde que des positions et des câbles bien formés."""
+    pos, cables = {}, []
+    raw_pos, raw_cables = p.get("pos"), p.get("cables")
+    for k, v in list(raw_pos.items() if isinstance(raw_pos, dict) else [])[:500]:
+        if isinstance(v, list) and len(v) == 2 and all(isinstance(n, (int, float)) and -20 <= n <= 20 for n in v):
+            pos[str(k)[:60]] = v
+    for c in (raw_cables if isinstance(raw_cables, list) else [])[:500]:
+        if (isinstance(c, dict) and isinstance(c.get("a"), str) and isinstance(c.get("b"), str)
+                and c["a"] != c["b"] and re.fullmatch(r"#[0-9a-fA-F]{6}", str(c.get("color")))):
+            cables.append({"a": c["a"][:60], "b": c["b"][:60], "color": c["color"]})
+    return {"pos": pos, "cables": cables}
+
+
+@app.route("/api/layout", methods=["GET", "POST"])
+def api_layout():
+    with STORE_LOCK:
+        if request.method == "POST":
+            p = request.get_json(silent=True)
+            if not isinstance(p, dict):
+                return jsonify({"error": "Plan invalide"}), 400
+            save_json(LAYOUT_FILE, clean_layout(p))
+        return jsonify(clean_layout(load_json(LAYOUT_FILE, {})))
 
 
 @app.route("/api/alert/ack", methods=["POST"])

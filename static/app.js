@@ -216,6 +216,7 @@ function draw(forceDetails = false) {
   const a = document.activeElement;
   const editing = !forceDetails && detailsEl.contains(a) && ['INPUT', 'SELECT'].includes(a.tagName);
   if (!editing) renderDetails();
+  window.map3dUpdate?.();
 }
 
 function spark(values) {

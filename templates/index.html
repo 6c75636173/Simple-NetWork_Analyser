@@ -25,6 +25,25 @@
     <button id="ackAll" class="linkbtn" type="button">Tout marquer comme connu</button>
   </div>
 
+  <button id="toggle3d" class="btn small ghost viewbtn" type="button">Vue 3D</button>
+
+  <section id="map3d" class="panel map3d" hidden aria-label="Plan 3D du réseau">
+    <div class="cablebar">
+      <button id="linkMode" class="btn small" type="button" aria-pressed="false">Poser un câble</button>
+      <select id="cableColor" aria-label="Type de câble">
+        <option value="#facc15">Fibre (jaune)</option>
+        <option value="#3b82f6">Ethernet bleu</option>
+        <option value="#ef4444">Ethernet rouge</option>
+        <option value="#22c55e">Ethernet vert</option>
+        <option value="#e5e7eb">Ethernet blanc</option>
+      </select>
+      <span id="cableHelp" class="muted" role="status"></span>
+    </div>
+    <div id="view3d" class="view3d"></div>
+    <p class="muted">Glisser un appareil pour le placer · glisser le vide pour tourner · Maj + glisser pour déplacer · molette pour zoomer</p>
+    <ul id="cableList" class="cables"></ul>
+  </section>
+
   <section class="map" id="map" aria-label="Carte du réseau">
     <div id="stage" class="stage">
       <svg id="edges" class="edges" aria-hidden="true"></svg>
@@ -63,6 +82,8 @@
     <span id="updateMsg" role="status"></span>
   </footer>
 </main>
+<script src="/static/vendor/three.min.js"></script>
 <script src="/static/app.js"></script>
+<script src="/static/map3d.js"></script>
 </body>
 </html>

@@ -17,6 +17,7 @@ data/custom.json
 data/history.json
 data/ipmap.json
 data/alerts.json
+data/layout.json
 data/config.json
 data/*.tmp
 # data/oui.json est volontairement versionné (table des fabricants)

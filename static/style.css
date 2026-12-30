@@ -139,3 +139,12 @@ footer{text-align:center;font-size:12px;margin-top:24px}
 .alertrow p{margin:4px 0 0;color:var(--muted)}
 .alertrow.high b{color:var(--bad)}
 .alertrow.medium b{color:var(--warn)}
+
+.viewbtn{display:block;margin:0 0 8px auto}
+.cablebar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+.cablebar select{width:auto}
+.view3d{height:500px;overflow:hidden;touch-action:none;cursor:grab}
+.view3d canvas{display:block}
+.cables{list-style:none;padding:0;margin:8px 0 0}
+.cables li{display:flex;align-items:center;gap:10px;padding:3px 0}
+.cables i{width:20px;height:5px;border-radius:3px}
