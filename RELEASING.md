@@ -1,34 +1,23 @@
-# Publier une release
+# Publier une version
 
-Les releases sont construites automatiquement par GitHub Actions (`.github/workflows/release.yml`) quand tu pousses un tag.
-
-## Une fois, avant la première publication
-
-1. Remplace `GITHUB_REPO = "TON-PSEUDO/NetScope"` dans `app.py` par ton dépôt.
-2. Remplace `TON-NOM` dans `LICENSE`.
-3. Relis le code, lance les tests, construis et **teste l'exe** (`build_exe.bat`).
-4. Vérifie ce qui sera publié : `git status` ne doit lister aucun fichier `data/*.json` personnel (seul `data/oui.json` est versionné).
+Tout est automatique : GitHub lance les tests, construit l'exe sous Windows, vérifie qu'il démarre, puis publie la version si son numéro est nouveau ([`publier.yml`](.github/workflows/publier.yml)).
 
 ## À chaque version
 
-1. Change `VERSION` dans `app.py` (ex. `"1.1.0"`) et ajoute une section dans `CHANGELOG.md`.
-2. Commit, puis crée et pousse le tag (le même numéro, précédé de `v`) :
+1. Changer `VERSION` dans `app.py`.
+2. Ajouter une section en haut de `CHANGELOG.md`, avec **le même numéro**.
+3. Envoyer sur `main`.
 
-```bash
-git add -A
-git commit -m "Version 1.1.0"
-git push
-git tag v1.1.0
-git push origin v1.1.0
-```
+La version apparaît quelques minutes plus tard dans les [Releases](https://github.com/6c75636173/Simple-NetWork_Analyser/releases), avec `NetScope-vX.Y.Z-windows.exe` et `SHA256SUMS.txt`. Les utilisateurs la voient avec « Rechercher une mise à jour ».
 
-3. L'action vérifie que le tag correspond à `VERSION`, lance les tests, construit l'exe et publie la release avec
-   `NetScope-v1.1.0-windows.exe`, le `.zip` et `SHA256SUMS.txt`.
-4. Les utilisateurs voient la nouvelle version avec « Rechercher une mise à jour ».
+Sans nouveau numéro, rien n'est publié : seuls les tests tournent.
 
-Si l'action échoue, corrige, supprime le tag (`git tag -d v1.1.0 && git push origin :refs/tags/v1.1.0`) et recommence.
+## En cas d'échec
 
-## Bonnes pratiques
+Le détail est dans l'onglet **Actions** du dépôt. Corriger, puis envoyer à nouveau sur `main` : il n'y a rien à supprimer.
 
-- Dans les réglages du dépôt, active le blocage des pushs directs sur `main` et exige que la CI passe.
-- Pour plus de sécurité, remplace les versions des actions (`@v4`, `@v5`, `@v2`) par l'empreinte de commit complète.
+## Avant d'envoyer
+
+`git status` ne doit lister aucun fichier `data/*.json` personnel. Seul `data/oui.json` est versionné.
+
+Pour essayer l'exe sur son PC avant de publier : `build_exe.bat`.

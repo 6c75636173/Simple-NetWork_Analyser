@@ -154,8 +154,13 @@ class _Resp:
     def __exit__(self, *a): return False
 
 
-def test_update_non_configure():
+def test_update_non_configure(monkeypatch):
+    monkeypatch.setattr(A, "GITHUB_REPO", "")
     assert A.app.test_client().get("/api/update").get_json()["status"] == "not_configured"
+
+
+def test_depot_renseigne():
+    assert A.GITHUB_REPO == "6c75636173/Simple-NetWork_Analyser"
 
 
 def test_update_nouvelle_version(monkeypatch):

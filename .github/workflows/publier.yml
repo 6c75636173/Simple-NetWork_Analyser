@@ -1,0 +1,73 @@
+name: Tests et publication
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - run: python -m pyflakes app.py tests
+      - run: python -m pytest -q
+
+  windows:
+    needs: tests
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - run: python -m pytest -q
+      - run: pyinstaller --clean --noconfirm NetScope.spec
+      - name: Vérifier que l'exe démarre, puis préparer les fichiers
+        shell: bash
+        env:
+          NETSCOPE_NO_BROWSER: "1"
+        run: |
+          v=$(sed -n 's/^VERSION = "\(.*\)"/\1/p' app.py)
+          ./dist/NetScope.exe &
+          for i in $(seq 1 40); do sleep 1; curl -fsS http://127.0.0.1:5050/ -o page.html && break; done
+          grep -q "NetScope v$v" page.html
+          taskkill //F //IM NetScope.exe
+          mkdir publier && cp dist/NetScope.exe "publier/NetScope-v$v-windows.exe"
+          cd publier && sha256sum *.exe | tee SHA256SUMS.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: NetScope
+          path: publier/
+
+  # Sur main : si le numéro en haut de CHANGELOG.md n'a pas encore été publié, la version sort toute seule.
+  publier:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency: publier
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: NetScope
+          path: publier
+      - name: Publier la version si elle est nouvelle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=$(sed -n 's/^## \[\([0-9][0-9.]*\)\].*/\1/p' CHANGELOG.md | head -1)
+          grep -q "^VERSION = \"$v\"" app.py || { echo "::error::CHANGELOG.md annonce $v, mais app.py a un autre numéro"; exit 1; }
+          if gh release view "v$v" >/dev/null 2>&1; then echo "v$v est déjà publiée"; exit 0; fi
+          awk '/^## \[/{n++} n==1' CHANGELOG.md | tail -n +2 > notes.md
+          gh release create "v$v" publier/* --target "$GITHUB_SHA" --title "NetScope $v" --notes-file notes.md

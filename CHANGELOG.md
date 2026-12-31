@@ -2,6 +2,20 @@
 
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versions suivant [SemVer](https://semver.org/lang/fr/).
 
+## [5.1.1] - 2026-12-31
+
+(Numérotation alignée sur celle des versions Git.)
+
+### Ajouté
+- **Vue 3D** : placez vos appareils sur un plan et reliez-les par des câbles de couleur (fibre ou Ethernet). Le plan est gardé d'une fois sur l'autre.
+
+### Corrigé
+- « Rechercher une mise à jour » interroge le bon dépôt : le bouton ne pouvait pas marcher.
+- L'étiquette « À vérifier » ne déborde plus de son cadre.
+
+### Changé
+- L'exe est construit et vérifié sous Windows par GitHub, puis publié tout seul à chaque nouveau numéro de version.
+
 ## [1.0.0] - 2026-12-20
 
 ### Ajouté

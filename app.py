@@ -4,10 +4,9 @@ import subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.requ
 from datetime import datetime
 from pathlib import Path
 
-VERSION = "1.0.0"
-# Dépôt GitHub utilisé par « Rechercher une mise à jour » (format "pseudo/NetScope").
-# À remplacer par le tien avant de publier.
-GITHUB_REPO = "TON-PSEUDO/NetScope"
+VERSION = "5.1.1"
+# Dépôt GitHub interrogé par « Rechercher une mise à jour » (format "pseudo/depot").
+GITHUB_REPO = "6c75636173/Simple-NetWork_Analyser"
 
 FROZEN = getattr(sys, "frozen", False)  # True dans l'exécutable PyInstaller
 # RESOURCE_DIR: modèles, fichiers statiques et table des fabricants (embarqués dans l'exe)
@@ -1022,7 +1021,7 @@ def _version_tuple(v):
 def api_update():
     """Compare la version installée à la dernière release GitHub. Appelée uniquement sur clic de l'utilisateur."""
     out = {"current": VERSION, "status": "ok", "newer": False}
-    if not re.fullmatch(r"[\w.-]+/[\w.-]+", GITHUB_REPO) or GITHUB_REPO.startswith("TON-PSEUDO/"):
+    if not re.fullmatch(r"[\w.-]+/[\w.-]+", GITHUB_REPO):
         out["status"] = "not_configured"
         return jsonify(out)
     req = urllib.request.Request(
